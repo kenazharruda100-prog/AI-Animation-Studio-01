@@ -1,0 +1,119 @@
+
+name: AI Animation Studio - Test Render
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Install Blender and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender ffmpeg
+
+      - name: Create 3D animation
+        run: |
+          cat > test_scene.py <<'PY'
+          import bpy
+          import math
+
+          bpy.ops.object.select_all(action='SELECT')
+          bpy.ops.object.delete(use_global=False)
+
+          scene = bpy.context.scene
+          scene.render.engine = 'BLENDER_EEVEE_NEXT'
+          scene.render.resolution_x = 480
+          scene.render.resolution_y = 854
+          scene.render.resolution_percentage = 100
+          scene.render.fps = 12
+          scene.frame_end = 36
+
+          def cube(name, loc, scale, color):
+              bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
+              obj = bpy.context.object
+              obj.name = name
+              obj.dimensions = scale
+              bpy.ops.object.transform_apply(
+                  location=False, rotation=False, scale=True
+              )
+              mat = bpy.data.materials.new(name + '_material')
+              mat.diffuse_color = (*color, 1)
+              obj.data.materials.append(mat)
+              return obj
+
+          floor = cube('Ground', (0,0,-0.2), (12,12,0.4),
+                       (0.18,0.32,0.20))
+
+          root = bpy.data.objects.new('Character_Root', None)
+          scene.collection.objects.link(root)
+
+          parts = [
+              cube('Body', (0,0,1.35), (0.9,0.45,1.1),
+                   (0.1,0.3,0.9)),
+              cube('Head', (0,0,2.25), (0.75,0.65,0.7),
+                   (0.85,0.62,0.38)),
+              cube('Left_Arm', (-0.6,0,1.4), (0.25,0.3,0.9),
+                   (0.1,0.3,0.9)),
+              cube('Right_Arm', (0.6,0,1.4), (0.25,0.3,0.9),
+                   (0.1,0.3,0.9)),
+              cube('Left_Leg', (-0.23,0,0.55), (0.3,0.35,0.8),
+                   (0.15,0.15,0.2)),
+              cube('Right_Leg', (0.23,0,0.55), (0.3,0.35,0.8),
+                   (0.15,0.15,0.2))
+          ]
+
+          for part in parts:
+              part.parent = root
+              part.matrix_parent_inverse = root.matrix_world.inverted()
+
+          for frame, z in [(1,0), (9,0.12), (18,0),
+                           (27,0.12), (36,0)]:
+              root.location.z = z
+              root.keyframe_insert(data_path='location', frame=frame)
+
+          for f in range(1,37):
+              scene.frame_set(f)
+
+          bpy.ops.object.camera_add(location=(5,-9,4))
+          camera = bpy.context.object
+          direction = mathutils.Vector((0,0,1.2)) - camera.location
+          camera.rotation_euler = direction.to_track_quat('-Z','Y').to_euler()
+          camera.data.lens = 45
+          scene.camera = camera
+
+          bpy.ops.object.light_add(
+              type='AREA', location=(0,-4,6)
+          )
+          light = bpy.context.object
+          light.data.energy = 900
+          light.data.shape = 'DISK'
+          light.data.size = 5
+
+          scene.world.color = (0.25,0.25,0.25)
+          scene.render.image_settings.file_format = 'FFMPEG'
+          scene.render.ffmpeg.format = 'MPEG4'
+          scene.render.ffmpeg.codec = 'H264'
+          scene.render.filepath = '/tmp/animation.mp4'
+
+          scene.frame_set(1)
+          bpy.ops.render.render(animation=True)
+          PY
+
+          blender --background --python test_scene.py
+
+      - name: Save rendered video
+        uses: actions/upload-artifact@v4
+        with:
+          name: animation-test
+          path: /tmp/animation.mp4
+          if-no-files-found: error
